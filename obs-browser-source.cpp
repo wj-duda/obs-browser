@@ -189,6 +189,9 @@ void BrowserSource::ExecuteOnBrowser(BrowserFunc func, bool async)
 bool BrowserSource::CreateBrowser()
 {
 	return QueueCEFTask([this]() {
+		if (destroying || GetBrowser())
+			return;
+
 #ifdef ENABLE_BROWSER_SHARED_TEXTURE
 		if (hwaccel) {
 			obs_enter_graphics();
@@ -241,6 +244,9 @@ bool BrowserSource::CreateBrowser()
 		auto browser = CefBrowserHost::CreateBrowserSync(windowInfo, browserClient, url, cefBrowserSettings,
 								 CefRefPtr<CefDictionaryValue>(), nullptr);
 
+		if (!browser)
+			return;
+
 		SetBrowser(browser);
 
 		if (reroute_audio)
@@ -254,8 +260,15 @@ bool BrowserSource::CreateBrowser()
 
 void BrowserSource::DestroyBrowser()
 {
-	ExecuteOnBrowser(ActuallyCloseBrowser, true);
-	SetBrowser(nullptr);
+	create_browser = false;
+	// Resolve the browser on the same queue as creation. During OBS startup
+	// a settings update can arrive while the first CreateBrowserSync is pending.
+	QueueCEFTask([this]() {
+		if (auto browser = GetBrowser()) {
+			SetBrowser(nullptr);
+			ActuallyCloseBrowser(browser);
+		}
+	});
 }
 
 void BrowserSource::SendMouseClick(const struct obs_mouse_event *event, int32_t type, bool mouse_up,
